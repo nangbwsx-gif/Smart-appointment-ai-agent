@@ -4,7 +4,7 @@
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.111%2B-green)
-![LangChain](https://img.shields.io/badge/LangChain-0.3%2B-orange)
+![LangChain](https://img.shields.io/badge/LangChain-1.0%2B-orange)
 
 ## 快速预览
 

@@ -13,9 +13,9 @@ from .input_parser import InputParser
 from .technician_finder import TechnicianFinder
 from .message_builder import MessageBuilder
 from .appointment_database import AppointmentDatabase
-from langchain_classic.agents import AgentExecutor, create_openai_tools_agent
+from langchain.agents import create_agent
+from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.tools import BaseTool
-from langchain_core.prompts import ChatPromptTemplate
 
 
 class WeatherMCPTool(BaseTool):
@@ -80,21 +80,17 @@ class AppointmentProcessor:
         self.appointment_database = appointment_database
         self.llm = llm
         
-        # 初始化天气工具和 agent
+        # 初始化天气工具和 agent（LangChain 1.x: create_agent 已内置 agent 循环与工具调用，无需 agent_scratchpad）
         if self.llm:
             self.weather_tool = WeatherMCPTool()
             self.tools = [self.weather_tool]
-            
-            # 创建 agent prompt
-            self.agent_prompt = ChatPromptTemplate.from_messages([
-                ("system", "你是一个智能助手，可以获取天气信息并生成个性化的预约成功提示。"),
-                ("human", "{input}"),
-                ("placeholder", "{agent_scratchpad}"),
-            ])
-            
-            # 创建 agent
-            self.weather_agent = create_openai_tools_agent(self.llm, self.tools, self.agent_prompt)
-            self.agent_executor = AgentExecutor(agent=self.weather_agent, tools=self.tools, verbose=True)
+            # 只在需要人工审批的工具上中断，这里天气查询是可逆只读调用，全部放行
+            self.agent = create_agent(
+                self.llm,
+                self.tools,
+                system_prompt="你是一个智能助手，可以获取天气信息并生成个性化的预约成功提示。",
+                middleware=[HumanInTheLoopMiddleware(interrupt_on={})],
+            )
     
     def update_history_from_data(self, appointment_history: Dict[str, Any], data: Dict[str, Any]) -> bool:
         """从解析数据更新预约历史"""
@@ -271,11 +267,11 @@ class AppointmentProcessor:
             # 更新内存中的忙碌时段
             self.appointment_database.update_memory_schedule(tech["id"], start_time, end_time)
             # 使用 LLM agent 生成结合北京天气的温馨提示
-            if self.llm and hasattr(self, 'agent_executor'):
+            if self.llm and hasattr(self, 'agent'):
                 prompt = f"请获取北京今天的天气信息，然后结合天气情况为用户生成一段温馨的预约成功提示。技师姓名：{tech['name']}，性别：{tech['gender']}。请根据天气给出合适的建议和关怀。"
                 try:
-                    result = await self.agent_executor.ainvoke({"input": prompt})
-                    agent_output = result.get("output", "")
+                    result = await self.agent.ainvoke({"messages": [{"role": "user", "content": prompt}]})
+                    agent_output = result["messages"][-1].content
                     return f"\n机器人：已为您预约技师：{tech['name']}，性别：{tech['gender']}。预约成功！\n{agent_output}\n"
                 except Exception as e:
                     print(f"Agent调用失败: {e}")
